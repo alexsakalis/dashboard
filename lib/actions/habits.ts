@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { format, subDays } from "date-fns";
 import { requireUser } from "@/lib/auth";
-import { getHealthSnapshots, refreshDashboardSummaryForCurrentUser } from "@/lib/actions/dashboard";
+import {
+  getHealthSnapshots,
+  refreshDashboardSummaryForCurrentUser,
+} from "@/lib/actions/dashboard";
 import { createClient } from "@/lib/supabase/server";
 import {
   buildHabitHealthInsights,
@@ -13,6 +16,77 @@ import {
   awardHabitPoints,
   calculateHabitStreak,
 } from "@/lib/scoring/actions";
+
+async function revokeHabitScoreForToday(userId: string, habitId: string) {
+  const supabase = await createClient();
+  const today = format(new Date(), "yyyy-MM-dd");
+
+  const { data: eventsToRemove, error: eventsError } = await supabase
+    .from("score_events")
+    .select("id, event_type, points")
+    .eq("user_id", userId)
+    .eq("date", today)
+    .eq("reference_id", habitId)
+    .in("event_type", ["habit_complete", "streak_bonus"]);
+
+  if (eventsError) throw eventsError;
+
+  if (eventsToRemove?.length) {
+    const { error: deleteEventsError } = await supabase
+      .from("score_events")
+      .delete()
+      .eq("user_id", userId)
+      .in(
+        "id",
+        eventsToRemove.map((event) => event.id),
+      );
+
+    if (deleteEventsError) throw deleteEventsError;
+  }
+
+  const { data: remainingEvents, error: remainingError } = await supabase
+    .from("score_events")
+    .select("event_type, points")
+    .eq("user_id", userId)
+    .eq("date", today)
+    .in("event_type", ["habit_complete", "streak_bonus"]);
+
+  if (remainingError) throw remainingError;
+
+  const habitPoints = (remainingEvents ?? [])
+    .filter((event) => event.event_type === "habit_complete")
+    .reduce((sum, event) => sum + Number(event.points ?? 0), 0);
+  const streakBonus = (remainingEvents ?? [])
+    .filter((event) => event.event_type === "streak_bonus")
+    .reduce((sum, event) => sum + Number(event.points ?? 0), 0);
+  const completions = (remainingEvents ?? []).filter(
+    (event) => event.event_type === "habit_complete",
+  ).length;
+
+  const { data: dailyScore, error: scoreError } = await supabase
+    .from("daily_scores")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("date", today)
+    .maybeSingle();
+
+  if (scoreError) throw scoreError;
+  if (!dailyScore) return;
+
+  const { error: updateScoreError } = await supabase
+    .from("daily_scores")
+    .update({
+      habit_points: habitPoints,
+      streak_bonus: streakBonus,
+      total_score:
+        Number(dailyScore.task_points ?? 0) + habitPoints + streakBonus,
+      habits_completed: completions,
+    })
+    .eq("id", dailyScore.id)
+    .eq("user_id", userId);
+
+  if (updateScoreError) throw updateScoreError;
+}
 
 export async function getHabits() {
   const user = await requireUser();
@@ -67,26 +141,38 @@ export async function toggleHabit(habitId: string) {
   const { data: existing } = await supabase
     .from("habit_completions")
     .select("id")
+    .eq("user_id", user.id)
     .eq("habit_id", habitId)
     .eq("completed_date", today)
     .maybeSingle();
 
   if (existing) {
-    await supabase.from("habit_completions").delete().eq("id", existing.id);
+    await revokeHabitScoreForToday(user.id, habitId);
+    const { error } = await supabase
+      .from("habit_completions")
+      .delete()
+      .eq("id", existing.id)
+      .eq("user_id", user.id);
+    if (error) throw error;
   } else {
-    const { data: habit } = await supabase
+    const { data: habit, error: habitError } = await supabase
       .from("habits")
       .select("*")
       .eq("id", habitId)
+      .eq("user_id", user.id)
       .single();
 
+    if (habitError) throw habitError;
     if (!habit) throw new Error("Habit not found");
 
-    await supabase.from("habit_completions").insert({
-      user_id: user.id,
-      habit_id: habitId,
-      completed_date: today,
-    });
+    const { error: insertError } = await supabase
+      .from("habit_completions")
+      .insert({
+        user_id: user.id,
+        habit_id: habitId,
+        completed_date: today,
+      });
+    if (insertError) throw insertError;
 
     const streak = await calculateHabitStreak(user.id, habitId);
     await awardHabitPoints(
