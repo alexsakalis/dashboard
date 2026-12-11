@@ -163,11 +163,10 @@ export async function deleteTask(taskId: string) {
   const user = await requireUser();
   const supabase = await createClient();
 
-  const { error } = await supabase
-    .from("tasks")
-    .delete()
-    .eq("id", taskId)
-    .eq("user_id", user.id);
+  const { error } = await supabase.rpc("delete_task_and_recalculate_score", {
+    p_task_id: taskId,
+    p_user_id: user.id,
+  });
 
   if (error) throw error;
   revalidatePath("/");
