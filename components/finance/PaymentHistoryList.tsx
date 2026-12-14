@@ -36,9 +36,18 @@ export function PaymentHistoryList({
     );
   }
 
-  function handleDelete(paymentId: string) {
+  function handleDelete(payment: CreditCardPayment) {
+    const paymentDate = format(parseISO(payment.payment_date), "MMM d, yyyy");
+    if (
+      !confirm(
+        `Delete ${formatCurrency(payment.amount)} payment from ${paymentDate}? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
     startTransition(async () => {
-      await deletePayment(paymentId);
+      await deletePayment(payment.id);
     });
   }
 
@@ -87,7 +96,7 @@ export function PaymentHistoryList({
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem
                     variant="destructive"
-                    onClick={() => handleDelete(payment.id)}
+                    onClick={() => handleDelete(payment)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete
