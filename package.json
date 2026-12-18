@@ -6,7 +6,7 @@
     "dev": "next dev",
     "generate-icons": "node scripts/generate-pwa-icons.mjs",
     "check-env": "node scripts/check-env.mjs",
-    "build": "npm run generate-icons && next build",
+    "build": "npm run generate-icons && NODE_OPTIONS=--max-old-space-size=4096 next build",
     "start": "next start",
     "lint": "eslint",
     "create-user": "node scripts/create-user.mjs"
