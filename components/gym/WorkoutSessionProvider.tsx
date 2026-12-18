@@ -291,7 +291,6 @@ export function WorkoutSessionProvider({
     if (isActive) return;
     restEndAtRef.current = null;
     restStartedAtRef.current = null;
-    setRestTimer(null);
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       navigator.mediaSession.metadata = null;
       navigator.mediaSession.playbackState = "none";
@@ -302,7 +301,7 @@ export function WorkoutSessionProvider({
     <WorkoutSessionContext.Provider
       value={{
         elapsedSeconds,
-        restTimer,
+        restTimer: isActive ? restTimer : null,
         defaultRestSeconds,
         existingPRs,
         startRestTimer,
